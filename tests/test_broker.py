@@ -135,6 +135,7 @@ class DesktopConfig(unittest.TestCase):
 class Flow(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.d, "state"), exist_ok=True)
         self.orders = os.path.join(self.d, "orders.json")
         shutil.copy(ORDERS_PATH, self.orders)
         self.cfg = os.path.join(self.d, "config.json")
@@ -353,6 +354,113 @@ class Flow(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertNotIn("Traceback", err)
 
+
+
+    def configure_topup(self, paper=True):
+        with open(self.cfg) as fh:
+            c = json.load(fh)
+        c["paper"] = paper
+        c["auto_topup"] = {
+            "enabled": True,
+            "min_cash": 10000,
+            "amount": 100000
+        }
+        with open(self.cfg, "w") as fh:
+            json.dump(c, fh)
+
+    def test_paper_sell_auto_topup_when_all_positions_close(self):
+        self.configure_topup()
+        with open(self.state, "w") as fh:
+            json.dump({"orders": [{"status": "placed", "date": TODAY, "symbol": "RELIANCE", "max_loss": 400}]}, fh)
+        pf = {"cash": 5000, "positions": [{
+            "ticker": "TCS", "shares": 1,
+            "lots": [{"id": "TCS-1", "date": TODAY,
+                      "shares": 1, "cost": 1000}]
+        }]}
+        with open(self.pf, "w") as fh:
+            json.dump(pf, fh)
+        code, text, err = run([
+            "fill", "--symbol", "TCS", "--side", "sell",
+            "--qty", "1", "--price", "900",
+            "--date", TODAY, "--portfolio", self.pf,
+            "--config", self.cfg, "--state", self.state
+        ])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.portfolio()["cash"], 105900)
+        history = os.path.join(self.d, "topup_history.json")
+        with open(history) as fh:
+            records = json.load(fh)
+        self.assertEqual(len(records["topups"]), 1)
+        self.assertEqual(records["topups"][0]["amount"], 100000)
+        state = self.state_doc()
+        self.assertEqual(len(state["orders"]), 2)
+        self.assertEqual(state["orders"][0]["status"], "placed")
+        self.assertEqual(state["orders"][0]["max_loss"], 400)
+
+    def test_no_topup_when_another_position_is_open(self):
+        self.configure_topup()
+        pf = {"cash": 5000, "positions": [
+            {"ticker": "TCS", "shares": 1,
+             "lots": [{"id": "TCS-1", "date": TODAY,
+                       "shares": 1, "cost": 1000}]},
+            {"ticker": "INFY", "shares": 1,
+             "lots": [{"id": "INFY-1", "date": TODAY,
+                       "shares": 1, "cost": 1000}]}
+        ]}
+        with open(self.pf, "w") as fh:
+            json.dump(pf, fh)
+        code, text, err = run([
+            "fill", "--symbol", "TCS", "--side", "sell",
+            "--qty", "1", "--price", "900",
+            "--date", TODAY, "--portfolio", self.pf,
+            "--config", self.cfg, "--state", self.state
+        ])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.portfolio()["cash"], 5900)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.d, "topup_history.json")))
+
+    def test_no_topup_in_live_mode(self):
+        self.configure_topup(paper=False)
+        pf = {"cash": 5000, "positions": [{
+            "ticker": "TCS", "shares": 1,
+            "lots": [{"id": "TCS-1", "date": TODAY,
+                      "shares": 1, "cost": 1000}]
+        }]}
+        with open(self.pf, "w") as fh:
+            json.dump(pf, fh)
+        code, text, err = run([
+            "fill", "--symbol", "TCS", "--side", "sell",
+            "--qty", "1", "--price", "900",
+            "--date", TODAY, "--portfolio", self.pf,
+            "--config", self.cfg, "--state", self.state
+        ])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.portfolio()["cash"], 5900)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.d, "topup_history.json")))
+
+    def test_old_topup_history_is_restored(self):
+        self.configure_topup()
+        history = os.path.join(self.d, "topup_history.json")
+        old = [{"date": TODAY, "amount": 100000}]
+        with open(history, "w") as fh:
+            json.dump({"topups": old}, fh)
+        pf = {"cash": 20000, "positions": [{
+            "ticker": "TCS", "shares": 1,
+            "lots": [{"id": "TCS-1", "date": TODAY,
+                      "shares": 1, "cost": 1000}]
+        }]}
+        with open(self.pf, "w") as fh:
+            json.dump(pf, fh)
+        code, out, err = run([
+            "fill", "--symbol", "TCS", "--side", "sell",
+            "--qty", "1", "--price", "900", "--date", TODAY,
+            "--portfolio", self.pf, "--config", self.cfg,
+            "--state", self.state
+        ])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.portfolio()["topups"], old)
 
 if __name__ == "__main__":
     unittest.main()

@@ -703,7 +703,42 @@ def apply_fill(portfolio_path, cfg, symbol, side, qty, price, date, exchange="NS
         if pos["shares"] <= 0:
             pf["positions"].remove(pos)
         pf["cash"] = round(float(pf.get("cash", 0)) + cost, 2)
+    history_path = os.path.join(
+        os.path.dirname(portfolio_path) or ".", "topup_history.json"
+    )
+    if "topups" not in pf:
+        history = read_json(history_path, "top-up history", required=False)
+        pf["topups"] = history.get("topups", []) if history else []
+
+    topup_added = False
+    if (
+        side == "sell"
+        and cfg.get("paper", False)
+        and cfg.get("auto_topup", {}).get("enabled", False)
+        and not pf.get("positions")
+    ):
+        topup = cfg["auto_topup"]
+        minimum = float(topup.get("min_cash", 10000))
+        amount = float(topup.get("amount", 100000))
+        cash_before = float(pf.get("cash", 0))
+        if amount > 0 and cash_before <= minimum:
+            pf["topups"].append({
+                "date": date,
+                "amount": amount,
+                "cash_before": cash_before,
+                "cash_after": round(cash_before + amount, 2),
+            })
+            pf["cash"] = round(cash_before + amount, 2)
+            topup_added = True
+
+    # The portfolio is authoritative: save it before syncing the sidecar.
     write_json(portfolio_path, pf)
+    if pf.get("topups") or os.path.exists(history_path) or topup_added:
+        try:
+            write_json(history_path, {"topups": pf.get("topups", [])})
+        except OSError:
+            # A later fill will rebuild the sidecar from the portfolio.
+            pass
     return pf
 
 
