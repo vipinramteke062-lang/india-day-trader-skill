@@ -392,6 +392,19 @@ class Exits(unittest.TestCase):
         self.assertEqual(verdicts(check.check([sell(product="CNC")], cfg(), portfolio=self.PF,
                                               now=at("2026-10-18 12:00"))), ["PASS"])
 
+    def test_missing_max_loss_on_prior_entry_blocks_new_entry(self):
+        state = {"orders": [placed("TCS", max_loss=None)]}
+        res = check.check([rel()], cfg(), state=state, now=at(NOW))
+        self.assertEqual(verdicts(res), ["BLOCK"])
+        self.assertIn("TCS", reasons(res))
+        self.assertIn("max loss", reasons(res).lower())
+
+    def test_missing_max_loss_on_prior_entry_does_not_block_exit(self):
+        state = {"orders": [placed("TCS", max_loss=None)]}
+        res = check.check([sell()], cfg(), portfolio=self.PF,
+                          state=state, now=at("2026-10-19 15:10"))
+        self.assertEqual(verdicts(res), ["PASS"], reasons(res))
+
     def test_short_still_applies_to_a_sell(self):
         res = check.check([sell(qty=31)], cfg(), portfolio=self.PF, now=at(NOW))
         self.assertIn("short: selling more RELIANCE than you hold (30 shares)", reasons(res))

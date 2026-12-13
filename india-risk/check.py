@@ -652,11 +652,14 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
     count_today = len(done_today)
     entries_today = [r for r in done_today if rec_is_entry(r)]
     loss_today = 0.0
+    missing_risk = []
     for r in entries_today:
         ml = _f(r.get("max_loss"))
         if ml is None:
             top_warn.append("an entry placed today (%s %s) has no max loss in the log; not counted in "
                             "the daily loss" % (r.get("side"), r.get("symbol")))
+            missing_risk.append("risk: previous %s entry for %s has no max loss in the log; cannot safely check daily loss"
+                                % (r.get("side"), r.get("symbol")))
         else:
             loss_today += ml
     placed_keys = {(str(r.get("symbol", "")).upper(), str(r.get("side", "")).lower()) for r in done_today}
@@ -1002,6 +1005,7 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                     elif min_rr:
                         later.append("reward:risk: no target to measure it against (min_reward_risk %s)"
                                      % _num(min_rr))
+            later.extend(missing_risk)
             daily = _f(c.get("max_daily_loss_inr"))
             if daily and max_loss is not None:
                 used = loss_today + batch_loss
